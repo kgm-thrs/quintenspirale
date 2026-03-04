@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<!-- Quintenspirale – Konzept und Entwurf: Klaus Gruber, Landesmusikschule Untere Schranne, 2025 -->
+<title>Quintenspirale – 3D Helix</title>
+<meta name="author" content="Klaus Gruber">
+<meta name="description" content="Interaktive 3D-Quintenspirale – Entwurf und Konzept: Klaus Gruber, Landesmusikschule Untere Schranne">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#060610; font-family:Georgia,serif; color:#c8b89a; overflow:hidden; user-select:none; }
+  #ui {
+    position:fixed; top:0; left:0; right:0;
+    display:flex; flex-direction:column; align-items:center;
+    pointer-events:none; z-index:10; padding-top:14px;
+  }
+  h1 { font-size:18px; letter-spacing:4px; color:#c8b89a; margin-bottom:3px; }
+  .sub { font-size:11px; color:#4a3a5a; letter-spacing:2px; font-style:italic; }
+  #hint {
+    position:fixed; bottom:36px; left:0; right:0;
+    text-align:center; font-size:10px; color:#2a2a4a;
+    pointer-events:none; z-index:10; letter-spacing:1px;
+  }
+  #legend {
+    position:fixed; bottom:14px; left:0; right:0;
+    display:flex; flex-wrap:wrap; gap:12px; justify-content:center;
+    font-size:10px; color:#6a6a8a; pointer-events:none; z-index:10;
+  }
+  #legend span { display:flex; align-items:center; gap:5px; }
+  .dot  { width:9px;height:9px;border-radius:50%;display:inline-block; }
+  .dot-s{ width:6px;height:6px;border-radius:50%;display:inline-block; }
+  #infobox {
+    position:fixed; top:72px; left:14px;
+    background:rgba(8,8,20,0.95);
+    border-left:3px solid #ffdd44;
+    border-radius:0 6px 6px 0;
+    padding:12px 16px;
+    font-size:11px; color:#9a9ac0; line-height:1.8;
+    min-width:290px; display:none; z-index:20; pointer-events:none;
+  }
+  #infobox .ib-title { font-size:14px; font-weight:bold; color:#ffee88; margin-bottom:2px; }
+</style>
+</head>
+<body>
+
+<div id="ui">
+  <h1>QUINTENSPIRALE</h1>
+  <div class="sub">designed by kgm</div>
+
+</div>
+
+<div id="infobox">
+  <div class="ib-title" id="ib-title"></div>
+  <div id="ib-signs"></div>
+  <div id="ib-detail"></div>
+</div>
+
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ── Musikdaten ──────────────────────────────────────────────────────────────
+// Planeten = Durtonarten auf der Helix
+// Trabanten = Vorzeichen (lotrecht zur Spiralachse, radial nach außen)
+// ♭: B  Es  As  Des  Ges  Ces  Fes
+// ♯: Fis Cis Gis Dis  Ais  Eis  His
+const B_SIGNS  = ['B','Es','As','Des','Ges','Ces','Fes'];
+const SH_SIGNS = ['Fis','Cis','Gis','Dis','Ais','Eis','His'];
+
+const SATS = {
+  'Ces':{b:7,sh:0},'Ges':{b:6,sh:0},'Des':{b:5,sh:0},
+  'As':{b:4,sh:0},'Es':{b:3,sh:0},'B':{b:2,sh:0},
+  'F':{b:1,sh:0},'C':{b:0,sh:0},'G':{b:0,sh:1},
+  'D':{b:0,sh:2},'A':{b:0,sh:3},'E':{b:0,sh:4},
+  'H':{b:0,sh:5},'Fis':{b:0,sh:6},'Cis':{b:0,sh:7},
+};
+
+const TWO_PI = Math.PI*2;
+const NOTES = [
+  {name:'Ces',t:0,           type:'axis'},
+  {name:'Ges',t:TWO_PI*1/7,  type:'b'},
+  {name:'Des',t:TWO_PI*2/7,  type:'b'},
+  {name:'As', t:TWO_PI*3/7,  type:'b'},
+  {name:'Es', t:TWO_PI*4/7,  type:'b'},
+  {name:'B',  t:TWO_PI*5/7,  type:'b'},
+  {name:'F',  t:TWO_PI*6/7,  type:'n'},
+  {name:'C',  t:TWO_PI,      type:'axis'},
+  {name:'G',  t:TWO_PI+TWO_PI*1/7, type:'n'},
+  {name:'D',  t:TWO_PI+TWO_PI*2/7, type:'n'},
+  {name:'A',  t:TWO_PI+TWO_PI*3/7, type:'n'},
+  {name:'E',  t:TWO_PI+TWO_PI*4/7, type:'n'},
+  {name:'H',  t:TWO_PI+TWO_PI*5/7, type:'n'},
+  {name:'Fis',t:TWO_PI+TWO_PI*6/7, type:'x'},
+  {name:'Cis',t:TWO_PI*2,    type:'axis'},
+];
+
+// Graduelle Planetenfarbe analog zur Spirale
+// t=0 (Ces,7b) → t=TWO_PI (C,0) → t=TWO_PI*2 (Cis,7#)
+function gradientStyle(t) {
+  // Ringfarbe: sattblau → mittelgrau → sattorange
+  const cFlat  = {r:0x33/255, g:0x77/255, b:0xff/255};
+  const cMid   = {r:0x99/255, g:0x99/255, b:0xaa/255};
+  const cSharp = {r:0xff/255, g:0x77/255, b:0x11/255};
+  let r,g,b;
+  if(t <= TWO_PI){
+    const f = t/TWO_PI;
+    r = cFlat.r + (cMid.r-cFlat.r)*f;
+    g = cFlat.g + (cMid.g-cFlat.g)*f;
+    b = cFlat.b + (cMid.b-cFlat.b)*f;
+  } else {
+    const f = (t-TWO_PI)/TWO_PI;
+    r = cMid.r + (cSharp.r-cMid.r)*f;
+    g = cMid.g + (cSharp.g-cMid.g)*f;
+    b = cMid.b + (cSharp.b-cMid.b)*f;
+  }
+  const toHex = v => Math.round(Math.min(255,v*255)).toString(16).padStart(2,'0');
+  const ring = '#'+toHex(r)+toHex(g)+toHex(b);
+  // Hintergrund: sichtbar gefärbt aber dunkel genug für Kontrast
+  const bg = '#'+toHex(r*0.22)+toHex(g*0.22)+toHex(b*0.28);
+  return { bg, ring, text:'#ffffff' };
+}
+
+const TYPE_STYLE = {};
+
+// ── Three.js Setup ──────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(44, window.innerWidth/window.innerHeight, 0.1, 3000);
+
+let rotY = 0.3, rotX = -0.18, camDist = 680;
+const sceneOffsetY = 90;
+
+function updateCamera() {
+  camera.position.set(
+    Math.sin(rotY)*Math.cos(rotX)*camDist,
+    Math.sin(rotX)*camDist + sceneOffsetY,
+    Math.cos(rotY)*Math.cos(rotX)*camDist
+  );
+  camera.lookAt(0, sceneOffsetY, 0);
+}
+updateCamera();
+
+// ── Helix ───────────────────────────────────────────────────────────────────
+const RADIUS=170, HEIGHT=400, T_MAX=TWO_PI*2;
+
+function hPos(t) {
+  return new THREE.Vector3(
+    -Math.cos(t)*RADIUS,
+    (t/T_MAX)*HEIGHT - HEIGHT/2,
+    Math.sin(t)*RADIUS
+  );
+}
+
+// Radiale Einheitsrichtung lotrecht zur Spiralachse (Y) nach außen
+function radial(t) {
+  return new THREE.Vector3(-Math.cos(t), 0, Math.sin(t));
+}
+
+// ── Spirallinie ─────────────────────────────────────────────────────────────
+{
+  const steps=500, pos=[], col=[];
+  // Graduelle Farbe: sattblau (Ces, 7b) → grau (C, 0) → sattorange (Cis, 7#)
+  const cFlat  = new THREE.Color(0x2255cc);
+  const cMid   = new THREE.Color(0x888899);
+  const cSharp = new THREE.Color(0xff6600);
+  for(let i=0;i<=steps;i++){
+    const t=(i/steps)*T_MAX, p=hPos(t);
+    pos.push(p.x,p.y,p.z);
+    let c;
+    if(t <= TWO_PI){
+      const f = t/TWO_PI;
+      c = new THREE.Color().lerpColors(cFlat, cMid, f);
+    } else {
+      const f = (t-TWO_PI)/TWO_PI;
+      c = new THREE.Color().lerpColors(cMid, cSharp, f);
+    }
+    col.push(c.r,c.g,c.b);
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  geo.setAttribute('color',   new THREE.Float32BufferAttribute(col,3));
+  scene.add(new THREE.Line(geo,new THREE.LineBasicMaterial({vertexColors:true})));
+}
+
+// ── Achslinie ───────────────────────────────────────────────────────────────
+{
+  const geo=new THREE.BufferGeometry().setFromPoints([hPos(0),hPos(T_MAX)]);
+  const l=new THREE.Line(geo,new THREE.LineDashedMaterial({color:0x443300,dashSize:5,gapSize:8}));
+  l.computeLineDistances(); scene.add(l);
+}
+
+
+// ── Quintachsen (Schwester-Stammtonpaare) ───────────────────────────────────
+// Senkrechte Verbindungen zwischen Planeten die genau eine Windung auseinanderliegen
+{
+  const PAIRS = ['Ges','Des','As','Es','B','F'];
+  PAIRS.forEach(name => {
+    const nd = NOTES.find(n=>n.name===name);
+    if(!nd) return;
+    const p1 = hPos(nd.t);
+    const p2 = hPos(nd.t + TWO_PI);
+    const geo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+    const mat = new THREE.LineDashedMaterial({
+      color: 0xddccaa,
+      dashSize: 5,
+      gapSize: 6,
+      transparent: true,
+      opacity: 0.95
+    });
+    const l = new THREE.Line(geo, mat);
+    l.computeLineDistances();
+    scene.add(l);
+  });
+}
+
+// ── Textur-Fabrik: Planet ───────────────────────────────────────────────────
+// Der Planet wird als flaches Billboard dargestellt, das sich immer zur Kamera
+// dreht (THREE.Sprite). Das Label zeigt lotrecht zur Spiralachse nach außen,
+// weil der Sprite immer frontal zur Kamera steht.
+function planetTex(name, signTxt, style, isAxis) {
+  const S=256, cv=document.createElement('canvas');
+  cv.width=cv.height=S;
+  const cx=cv.getContext('2d');
+  // Hintergrund
+  cx.fillStyle=style.bg;
+  cx.beginPath(); cx.arc(128,128,112,0,TWO_PI); cx.fill();
+  // Radialer Glanz
+  const grd=cx.createRadialGradient(96,88,8,128,128,114);
+  grd.addColorStop(0,'rgba(255,255,255,0.13)');
+  grd.addColorStop(1,'rgba(0,0,0,0)');
+  cx.fillStyle=grd;
+  cx.beginPath(); cx.arc(128,128,112,0,TWO_PI); cx.fill();
+  // Leuchtring (graduelle Farbe)
+  cx.shadowColor=style.ring; cx.shadowBlur=28;
+  cx.strokeStyle=style.ring; cx.lineWidth=8;
+  cx.beginPath(); cx.arc(128,128,108,0,TWO_PI); cx.stroke();
+  cx.shadowBlur=0;
+  // Goldener Doppelring für Achstöne
+  if(isAxis){
+    cx.shadowColor='#ffdd44'; cx.shadowBlur=22;
+    cx.strokeStyle='#ffdd44'; cx.lineWidth=5;
+    cx.beginPath(); cx.arc(128,128,100,0,TWO_PI); cx.stroke();
+    cx.shadowBlur=0;
+    cx.strokeStyle='rgba(255,220,60,0.45)'; cx.lineWidth=2;
+    cx.beginPath(); cx.arc(128,128,116,0,TWO_PI); cx.stroke();
+  }
+  // Dunkles Textbackdrop für Kontrast
+  const fs=name.length>3?46:56;
+  cx.font=`bold ${fs}px Georgia`;
+  cx.textAlign='center'; cx.textBaseline='middle';
+  cx.shadowColor='rgba(0,0,0,0.95)'; cx.shadowBlur=12;
+  cx.fillStyle='rgba(0,0,0,0.7)';
+  cx.fillText(name,128,136);
+  cx.fillText(name,128,136);
+  cx.shadowBlur=0;
+  // Weißer Text
+  cx.fillStyle='#ffffff';
+  cx.fillText(name,128,136);
+  // Vorzeichenanzahl klein oben rechts
+  if(signTxt){
+    cx.font='bold 28px Georgia';
+    cx.textAlign='center'; cx.textBaseline='middle';
+    cx.shadowColor='rgba(0,0,0,0.9)'; cx.shadowBlur=8;
+    cx.fillStyle='rgba(0,0,0,0.6)';
+    cx.fillText(signTxt,178,74);
+    cx.shadowBlur=0;
+    cx.fillStyle=style.ring;
+    cx.fillText(signTxt,178,74);
+  }
+  return new THREE.CanvasTexture(cv);
+}
+
+// ── Textur-Fabrik: Trabant ──────────────────────────────────────────────────
+function satTex(label, ringHex, hi) {
+  const S=128, cv=document.createElement('canvas');
+  cv.width=cv.height=S;
+  const cx=cv.getContext('2d');
+  cx.fillStyle=hi?'#1a3050':'#2a3848';
+  cx.beginPath(); cx.arc(64,64,52,0,TWO_PI); cx.fill();
+  const hexStr=`#${ringHex.toString(16).padStart(6,'0')}`;
+  if(hi){cx.shadowColor=hexStr; cx.shadowBlur=14;}
+  cx.strokeStyle=hexStr; cx.lineWidth=hi?5:2.5;
+  cx.beginPath(); cx.arc(64,64,52,0,TWO_PI); cx.stroke();
+  cx.shadowBlur=0;
+  const isB=(ringHex===0x6aa8ff||ringHex===0x2a4a7a);
+  cx.fillStyle=hi?(isB?'#ccddff':'#ffaacc'):(isB?'#aaccee':'#eeaacc');
+  cx.font=`${hi?'bold ':''}${hi?27:23}px Georgia`;
+  cx.textAlign='center'; cx.textBaseline='middle';
+  cx.fillText(label,64,64);
+  return new THREE.CanvasTexture(cv);
+}
+
+// ── Planeten & Trabanten aufbauen ───────────────────────────────────────────
+// Alle Objekte sind THREE.Sprite → sie drehen sich automatisch zur Kamera,
+// stehen also immer frontal = senkrecht zur Blickrichtung.
+// Die Position der Trabanten liegt in der XZ-Ebene (lotrecht zur Y-Achse),
+// gefächert entlang der Tangente der Helix, radial nach außen versetzt.
+
+const planetSprites = [];
+const PLANET_R = 26;   // Halbmesser Planeten-Sprite (Welt-Einheiten)
+const SAT_STEP = 22;   // Abstand zwischen Trabanten entlang der Tangente
+const SAT_OUT  = 52;   // Radialabstand vom Planeten nach außen
+
+NOTES.forEach(nd=>{
+  const s   = SATS[nd.name];
+  const st  = gradientStyle(nd.t);
+  const isAxis = nd.type === 'axis';
+  const p   = hPos(nd.t);
+  const rad = radial(nd.t);                          // nach außen
+  const tan = new THREE.Vector3(Math.sin(nd.t),0,-Math.cos(nd.t)); // tangential in XZ
+
+  const signTxt = s.b>0?`${s.b}♭`:s.sh>0?`${s.sh}♯`:'';
+
+  // ── Planet als Sprite (immer zur Kamera) ────────────────────────────────
+  const pSpr = new THREE.Sprite(new THREE.SpriteMaterial(
+    {map:planetTex(nd.name,signTxt,st,isAxis), transparent:true}));
+  // Versatz: vom Helix-Punkt radial nach außen um den eigenen Radius
+  pSpr.position.copy(p).addScaledVector(rad, PLANET_R);
+  pSpr.scale.set(PLANET_R*2, PLANET_R*2, 1);
+  pSpr.userData={name:nd.name,b:s.b,sh:s.sh,type:nd.type};
+  scene.add(pSpr);
+  planetSprites.push(pSpr);
+
+  // ── ♭-Trabanten ─────────────────────────────────────────────────────────
+  // Fächer in der XZ-Ebene, lotrecht zur Y-Achse, nach außen.
+  // ♭-Trabanten: unterhalb (−Y-Seite) der Helix-Ebene des Planeten,
+  // gefächert entlang der Tangente, mit konstantem radialem Abstand.
+  if(s.b>0){
+    const total = s.b;
+    const offset = (total-1)/2;  // Zentrierung um den Planeten
+    for(let i=0;i<total;i++){
+      const hi = i===total-1;
+      const ringCol = hi?0x6aa8ff:0x4a7acc;
+      // Position: radial nach außen + tangential versetzt + leicht nach unten
+      const tanOff = (i-offset)*SAT_STEP;
+      const sp = new THREE.Vector3()
+        .copy(p)
+        .addScaledVector(rad, SAT_OUT)          // radial nach außen
+        .addScaledVector(tan, tanOff)           // tangential fächern
+        .addScaledVector(new THREE.Vector3(0,-1,0), 28); // unter den Planeten
+
+      // Verbindungslinie Planet → Trabant
+      const lg=new THREE.BufferGeometry().setFromPoints([
+        p.clone().addScaledVector(rad, PLANET_R), sp]);
+      scene.add(new THREE.Line(lg, new THREE.LineBasicMaterial(
+        {color:ringCol, transparent:true, opacity:hi?0.85:0.7})));
+
+      // Trabant-Sprite
+      const sz = hi?20:16;
+      const spr=new THREE.Sprite(new THREE.SpriteMaterial(
+        {map:satTex(B_SIGNS[i]+'♭',ringCol,hi), transparent:true, opacity:hi?1:0.9}));
+      spr.position.copy(sp);
+      spr.scale.set(sz,sz,1);
+      scene.add(spr);
+    }
+  }
+
+  // ── ♯-Trabanten ─────────────────────────────────────────────────────────
+  if(s.sh>0){
+    const total = s.sh;
+    const offset = (total-1)/2;
+    for(let i=0;i<total;i++){
+      const hi = i===total-1;
+      const ringCol = hi?0xff4a7a:0xcc4a7a;
+      const tanOff = (i-offset)*SAT_STEP;
+      const sp = new THREE.Vector3()
+        .copy(p)
+        .addScaledVector(rad, SAT_OUT)
+        .addScaledVector(tan, tanOff)
+        .addScaledVector(new THREE.Vector3(0,1,0), 28); // über den Planeten
+
+      const lg=new THREE.BufferGeometry().setFromPoints([
+        p.clone().addScaledVector(rad, PLANET_R), sp]);
+      scene.add(new THREE.Line(lg, new THREE.LineBasicMaterial(
+        {color:ringCol, transparent:true, opacity:hi?0.85:0.7})));
+
+      const sz = hi?20:16;
+      const spr=new THREE.Sprite(new THREE.SpriteMaterial(
+        {map:satTex(SH_SIGNS[i]+'♯',ringCol,hi), transparent:true, opacity:hi?1:0.9}));
+      spr.position.copy(sp);
+      spr.scale.set(sz,sz,1);
+      scene.add(spr);
+    }
+  }
+});
+
+// ── Raycaster / Hover ───────────────────────────────────────────────────────
+const rc=new THREE.Raycaster();
+rc.params.Points={threshold:10};
+const mouse=new THREE.Vector2();
+const ib=document.getElementById('infobox');
+
+window.addEventListener('mousemove',e=>{
+  mouse.x= (e.clientX/window.innerWidth)*2-1;
+  mouse.y=-(e.clientY/window.innerHeight)*2+1;
+  rc.setFromCamera(mouse,camera);
+  const hits=rc.intersectObjects(planetSprites);
+  if(hits.length){
+    const ud=hits[0].object.userData;
+    if(!ud.name) return;
+    document.getElementById('ib-title').textContent=`${ud.name}-Dur`;
+    let accent='#ffdd44';
+    if(ud.b>0){
+      const tr=B_SIGNS.slice(0,ud.b);
+      document.getElementById('ib-signs').textContent=`${ud.b} ♭-Vorzeichen:  ${tr.map(x=>x+'♭').join('  ')}`;
+      document.getElementById('ib-detail').textContent=`sterbendes ♭: ${tr[ud.b-1]}♭`;
+      accent='#4a8aff';
+    } else if(ud.sh>0){
+      const tr=SH_SIGNS.slice(0,ud.sh);
+      document.getElementById('ib-signs').textContent=`${ud.sh} ♯-Vorzeichen:  ${tr.map(x=>x+'♯').join('  ')}`;
+      document.getElementById('ib-detail').textContent=`neu erschienen: ${tr[ud.sh-1]}♯`;
+      accent='#ff4a7a';
+    } else {
+      document.getElementById('ib-signs').textContent='0 Vorzeichen';
+      document.getElementById('ib-detail').textContent='Wendepunkt Ces/C/Cis-Achse';
+    }
+    ib.style.borderLeftColor=accent;
+    document.getElementById('ib-detail').style.color=accent;
+    ib.style.display='block';
+    document.body.style.cursor='pointer';
+  } else {
+    ib.style.display='none';
+    document.body.style.cursor='default';
+  }
+});
+
+// ── Drehen, Zoomen, Touch ───────────────────────────────────────────────────
+let drag=false, lx=0, ly=0, autoRot=true;
+
+window.addEventListener('mousedown',e=>{drag=true;autoRot=false;lx=e.clientX;ly=e.clientY;});
+window.addEventListener('mouseup',  ()=>drag=false);
+window.addEventListener('mousemove',e=>{
+  if(!drag)return;
+  rotY+=(e.clientX-lx)*0.007; rotX-=(e.clientY-ly)*0.007;
+  rotX=Math.max(-1.2,Math.min(1.2,rotX));
+  lx=e.clientX; ly=e.clientY; updateCamera();
+});
+window.addEventListener('wheel',e=>{
+  camDist=Math.max(200,Math.min(1400,camDist+e.deltaY*0.5));
+  camera.position.setLength(camDist); camera.lookAt(0, sceneOffsetY, 0);
+},{passive:true});
+window.addEventListener('touchstart',e=>{
+  drag=true;autoRot=false;lx=e.touches[0].clientX;ly=e.touches[0].clientY;
+},{passive:true});
+window.addEventListener('touchend',()=>drag=false);
+window.addEventListener('touchmove',e=>{
+  if(!drag)return;
+  rotY+=(e.touches[0].clientX-lx)*0.007; rotX-=(e.touches[0].clientY-ly)*0.007;
+  rotX=Math.max(-1.2,Math.min(1.2,rotX));
+  lx=e.touches[0].clientX; ly=e.touches[0].clientY; updateCamera();
+},{passive:true});
+
+window.addEventListener('resize',()=>{
+  renderer.setSize(window.innerWidth,window.innerHeight);
+  camera.aspect=window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+// ── Render-Loop ─────────────────────────────────────────────────────────────
+function animate(){
+  requestAnimationFrame(animate);
+  if(autoRot){ rotY+=0.004; updateCamera(); }
+  renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
